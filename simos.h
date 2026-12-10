@@ -4,10 +4,15 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <errno.h>
 #include <sys/wait.h>
 #include <signal.h>
 #include <sys/shm.h>
 #include <sys/sem.h>
+#include <sys/msg.h>
+#include <sys/ipc.h>
+
 
 
 #define MAX_CPUS 8
@@ -23,48 +28,67 @@
 
 
 typedef enum {
-    BOOT,
-    RUN_COMPUTE,
-    RUN_SERVICE,
-    TOP,
-    CPU,
-    PCB,
-    FREEZE,
-    RESUME,
-    STOP,
-    CONT,
-    SHUTDOWN,
-    QUIT
+  BOOT,
+  RUN_COMPUTE,
+  RUN_SERVICE,
+  TOP,
+  CPU,
+  PCB,
+  FREEZE,
+  RESUME,
+  STOP,
+  CONT,
+  SHUTDOWN,
+  QUIT
 } type_cmd_t;
 
 typedef enum {
-    STATE_READY,
-    STATE_RUNNING,
-    STATE_IDLE,
-    STATE_SUSPENDED,
-    STATE_TERMINATED
+  STATE_READY,
+  STATE_RUNNING,
+  STATE_IDLE,
+  STATE_SUSPENDED,
+  STATE_TERMINATED
 } task_state_t;
 
 typedef struct {
-    int is_busy;
-    int task_id;
-    pid_t real_pid;
-    pid_t cpu_pid;
+  int is_busy;
+  int task_id;
+  pid_t real_pid;
+  pid_t cpu_pid;
 } cpu_t;
 
 typedef struct {
-    int task_id;
-    pid_t real_pid;
-    char binary_name[64];
-    task_state_t state;
-    int cpu_assigned;
-    int ticks_consumed;
-    int quantum_consumed;
-    int sleep_remaining;
+  int task_id;
+  pid_t real_pid;
+  char binary_name[64];
+  task_state_t state;
+  int cpu_assigned;
+  int ticks_consumed;
+  int quantum_consumed;
+  int sleep_remaining;
+  int argument1;
+  int argument2;
 } pcb_t;
 
 
-//Pour la liste d'attente, faire en sorte que les CPU devenus libres envoient un signal pour le signaler aux processus en attente, il envoie a l ordonnanceur puis l ordonnanceur au processus qui doit s exec
-//Table Processus, Table CPU, file d'attente processus
+typedef struct {
+  int nb_cpus;
+  int quantum;
+  pid_t ordonanceur_pid;
+  int en_cours;
+  cpu_t cpus[MAX_CPUS];
+  pcb_t tasks[MAX_TASKS];
+} smp_t;
+
+typedef struct {
+  long mtype;
+  type_cmd_t cmd;
+  pid_t envoyeur_pid;
+  int id_cible;
+  char binary_name[64];
+  int argument1;
+  int argument2;
+} msg_t;
+
 
 #endif
