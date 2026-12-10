@@ -7,12 +7,12 @@ int main (int argc, char * argv[]){
   int shmid;
   int semaphore;
   key_t cle_smp, cle_sem;
-  smp_t *smp;
+  smp_t *smp = NULL;
   int etat;
   int is_busy;
   int task_id;
   pid_t real_pid;
-  char binary_name[64], chemin[70];//taille de binary_name avec en plus ./ mais dans le doute on met bien plus grand;
+  char binary_name[64], chemin[80];//taille de binary_name avec en plus ./ mais dans le doute on met bien plus grand;
   int arg1, arg2;
   char str1[20], str2[20];//arg1 et arg2 mais leurs version str pour plus tard
   pid_t pid, res;
@@ -53,7 +53,10 @@ int main (int argc, char * argv[]){
     is_busy = smp->cpus[id].is_busy;
     task_id = smp->cpus[id].task_id;
     V(semaphore);
-    if (etat == 0) break;
+    if (etat == 0){
+      usleep(10000);
+      continue;
+    }
 
     if (is_busy == 1){
       P(semaphore);
@@ -101,28 +104,28 @@ int main (int argc, char * argv[]){
       }
 
       while ((res = waitpid(real_pid, &status, WNOHANG | WUNTRACED)) == 0){
-	P(semaphore);
-	etat = smp->etat;
-	V(semaphore);
-	if (etat==0)break;
 	usleep(10000); //pour eviter de perdreen performa,ce avec un cpu trop utilisé
       }
       if (res>0){
 	P(semaphore);
 	if (WIFEXITED(status)){//si on a fait task_compute alors la tache est fini on change donc l'etat en terminé
 	  smp->tasks[task_id].state = STATE_TERMINATED;
-	
+	  //on libere le cpu
+	  smp->tasks[task_id].cpu_assigned = -1;
+	  smp->cpus[id].is_busy = 0;
+	  smp->cpus[id].task_id = -1;
+	  smp->cpus[id].real_pid = -1;
 	}else if (WIFSTOPPED(status)){// si on a fait task_server alors la tache est en pause on change donc l'etat et le temps de dodo
-	  smp->tasks[task_id].state = STATE_IDLE;
-	  smp->tasks[task_id].temps_dodo_rest = smp->tasks[task_id].argument2;
-	
+	  if (smp->etat == 1){
+	    smp->tasks[task_id].state = STATE_IDLE;
+	    smp->tasks[task_id].temps_dodo_rest = smp->tasks[task_id].argument2;
+	    //on libere le cpu
+	    smp->tasks[task_id].cpu_assigned = -1;
+	    smp->cpus[id].is_busy = 0;
+	    smp->cpus[id].task_id = -1;
+	    smp->cpus[id].real_pid = -1;
+	  }
 	}
-
-	//on libere le cpu
-	smp->tasks[task_id].cpu_assigned = -1;
-	smp->cpus[id].is_busy = 0;
-	smp->cpus[id].task_id = -1;
-	smp->cpus[id].real_pid = -1;
 	V(semaphore);
       }
       
