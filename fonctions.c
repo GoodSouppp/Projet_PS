@@ -93,3 +93,21 @@ int detruire_sem(int ID){
     return 1;
 }
  
+
+int ajouter_proc(smp_t *smp, int id ){
+    if ( smp->nb_prets == MAX_TASKS ){
+        return -1;
+    }
+    smp->id_prets[(smp->tete + smp->nb_prets) % MAX_TASKS] = id;
+    smp->nb_prets += 1;
+    return 1;
+}
+int  retire_tete(smp_t *smp){
+    if (smp->nb_prets == 0) return -1;
+    int id_retire = smp->id_prets[smp->tete];
+    smp->id_prets[smp->tete] = -1;
+    smp->tete = (smp->tete + 1) % MAX_TASKS;
+    smp->nb_prets -= 1;
+    return id_retire;
+}
+
