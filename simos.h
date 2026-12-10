@@ -1,8 +1,17 @@
 #ifndef SIMOS_H
 #define SIMOS_H
 
+#include <sys/types.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <sys/shm.h>
+#include <sys/sem.h>
+
+
 #define MAX_CPUS 8
-#define MASK_TASKS 128
+#define MAX_TASKS 128
 #define TICK_DURATION_MS 100
 #define min 0
 #define max 5
@@ -11,6 +20,7 @@
 #define CLE_SMP 'M'
 #define CLE_FM 'Q'
 #define CLE_SEM 'S'
+
 
 typedef enum {
     BOOT,
