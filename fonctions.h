@@ -3,14 +3,28 @@
 
 #include "simos.h"
 
-smp_t init_smp();
-int recup_smp();
-smp_t *attacher_smp(int shmid);
-int detacher_smp(smp_t *seg);
+union semun {
+   int val;
+   struct semid_ds *buf;
+   ushort *tab;
+};
 
-//semaphore associé
-int recup_sem();
-void P(int semid, int sem_num);
-void V(int semid, int sem_num);
+
+key_t gen_cle(int n);
+
+//segment de memoire partagee
+smp_t init_smp();
+int creer_smp(key_t cle);
+int recup_smp(key_t cle);
+smp_t *attacher_smp(int ID);
+int detacher_smp(smp_t *seg);
+int detruire_smp(int ID);
+
+//semaphore associe
+int creer_sem(key_t cle);
+int recup_sem(key_t cle);
+int P(int ID);
+int V(int ID);
+int detruire_sem(int ID);
 
 #endif

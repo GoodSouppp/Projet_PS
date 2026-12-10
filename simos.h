@@ -65,8 +65,7 @@ typedef struct {
   task_state_t state;
   int cpu_assigned;
   int ticks_consumed;
-  int quantum_consumed;
-  int sleep_remaining;
+  int temps_dodo_rest;
   int argument1;
   int argument2;
 } pcb_t;
@@ -79,7 +78,7 @@ typedef struct {
   int tete;
   int nb_prets;
   int compteur_ticks;
-  int etat;
+  int etat; //1 = running et 0 = freeze
 } smp_t;
 
 typedef struct {
@@ -91,6 +90,7 @@ typedef struct {
   int argument1;
   int argument2;
 } msg_t;
+
 
 
 #endif

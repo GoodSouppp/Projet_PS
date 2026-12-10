@@ -18,6 +18,8 @@ int main(){
             init_smp(seg);
         }
     }
+
+   
     exit(EXIT_SUCCESS);
 
 }
