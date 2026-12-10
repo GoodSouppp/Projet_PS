@@ -95,6 +95,7 @@ int detruire_sem(int ID){
  
 
 int ajouter_proc(smp_t *smp, int id ){
+    
     if ( smp->nb_prets == MAX_TASKS ){
         return -1;
     }
@@ -102,12 +103,58 @@ int ajouter_proc(smp_t *smp, int id ){
     smp->nb_prets += 1;
     return 1;
 }
-int  retire_tete(smp_t *smp){
+int retire_tete(smp_t *smp){
     if (smp->nb_prets == 0) return -1;
     int id_retire = smp->id_prets[smp->tete];
     smp->id_prets[smp->tete] = -1;
     smp->tete = (smp->tete + 1) % MAX_TASKS;
     smp->nb_prets -= 1;
     return id_retire;
+}
+
+int insere_proc(smp_t *smp, pcb_t proc){
+    int i;
+    int ret = -1;
+    for ( i = 0 ; i < MAX_TASKS && ret == -1; i ++ ){
+        if ( smp->tasks[i].task_id == - 1) proc.task_id = i, ret = i, smp->tasks[i] = proc;
+    }
+    return ret;
+}
+
+int creer_nb_proc(int nb, int a, int b, int type, smp_t * smp){
+    int i;
+    int r;
+    int r2;
+    int inser = 1;
+    int ret = 1;
+    for ( i = 0 ; i < nb && ret != -1 ; i ++ ){
+        pcb_t proc;
+        proc.argument1 = a;
+        proc.argument2 = b;
+        if (type == RUN_COMPUTE) {
+            strcpy(proc.binary_name,  "./compute");
+        } 
+        else if (type == RUN_SERVICE) {
+            strcpy(proc.binary_name, "./service");
+        }
+        else {
+            fprintf(stderr, "Le processus entré est invalide, annulation de l'insertion\n"), ret = -1;
+            inser = 0;
+        }
+        if ( inser ){
+            proc.ticks_consumed = 0;
+            proc.temps_dodo_rest = 0;
+            proc.state = STATE_READY;
+            proc.real_pid = -1;
+            proc.cpu_assigned = -1;
+            r = insere_proc(smp, proc);
+            if ( r == -1 ) fprintf(stderr, "Il y a trop de processus pour en insérer de nouveaux, attendez que de l'espace soit libéré\n"), ret = -1;
+            else {
+                r2 = ajouter_proc(smp, r);
+                if ( r2 != 1 ) fprintf(stderr, "Il y a trop de processus pour en insérer de nouveaux, attendez que de l'espace soit libéré\n"), ret = -1;
+            }
+        }
+    }
+    return ret;
 }
 

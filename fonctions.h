@@ -28,6 +28,7 @@ int V(int ID);
 int detruire_sem(int ID);
 
 //manipulation structure
-int ajouter_proc(smp_t *smp, pcb_t proc );
-int  retire_tete(smp_t *smp);
+int ajouter_proc(smp_t *smp, int id );
+int retire_tete(smp_t *smp);
+int creer_proc(int nb, int a, int b, int type);
 #endif

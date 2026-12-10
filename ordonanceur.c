@@ -39,14 +39,95 @@ int main(){
     };
 
     msg_t msg;
-
+    ssize_t r;
+    int id;
+    int j;
+    int res;
+    int freeze = 0;
+    int a, b, nb;
     while (!stop){
-        ssize_t r = msgrcv(cle_msg, &msg, sizeof(msg_t) - sizeof(long), 0, IPC_NOWAIT);
+        r = msgrcv(cle_msg, &msg, sizeof(msg_t) - sizeof(long), 0, IPC_NOWAIT);
+        if (r == -1){
+            if ( errno == EINTR ){
+                //signal arret recu, arret propre
+                detacher_smp(smp); return -1;
+            }
+            else if ( errno != ENOMSG ) {detacher_smp(smp); perror("Erreur réception msg"); return -1;}
+        }
+        else if ( r >= 0 && !stop ){
+            P(ID_SEM);//on prend le controle du SMP
+            //execution contenu msg
+            if ( msg.cmd == FREEZE ){
+                freeze = 1;
+            }
+            else if ( msg.cmd == RESUME ){
+                freeze = 0;
+            }
+            else if ( msg.cmd == STOP ){
+                id = msg.id_cible;
+                for ( j = 0 ; j < MAX_TASKS ; j ++ ){
+                    if ( smp->tasks[j].task_id == id ){
+                        smp->tasks[j].state = STATE_SUSPENDED;
+                    }
+                }
+            }
+            else if ( msg.cmd == CONT ){
+                id = msg.id_cible;
+                for ( j = 0 ; j < MAX_TASKS ; j ++ ){
+                    if ( smp->tasks[j].task_id == id ){
+                        smp->tasks[j].state = STATE_READY;
+                    }
+                }
+            }
+            else if ( msg.cmd == RUN_COMPUTE ){
+                a = msg.argument1;
+                b = msg.argument2;
+                nb = msg.nb;
+                creer_nb_proc( nb, a, b, RUN_COMPUTE, smp);
+                //creer nb processus COMPUTE avec a et b
+            }
+            else if ( msg.cmd == RUN_SERVICE ){
+                a = msg.argument1;
+                b = msg.argument2;
+                nb = msg.nb;
+                creer_nb_proc(nb, a, b, RUN_SERVICE,  smp);
+            }
+            V(ID_SEM);
+        }
+        if ( freeze == 0 ){
+            P(ID_SEM);
+            for ( j = 0 ; j < MAX_TASKS && !stop ; j ++ ){
+                if ( smp->tasks[j].state == STATE_IDLE){
+                    smp->tasks[j].temps_dodo_rest -= 100;
+                    if ( smp->tasks[j].temps_dodo_rest >= 0){
+                        smp->tasks[j].state = STATE_READY;
+                        res = ajouter_proc(smp, smp->tasks[j].task_id);
+                        if ( res == -1 ) fprintf(stdout, "Plus de place pour ajouter un processus\n");
+                    }
+                
 
-        smp->compteur_ticks+=1;
+                }
+            }
+            for ( j = 0 ; j < MAX_CPUS && !stop ; j ++ ){
+                if ( smp->cpus[j].is_busy == STATE_READY){
+                    id = retire_tete(smp);
+                    if (id != -1){
+                        smp->cpus[j].is_busy = 1;
+                        smp->cpus[j].task_id = id;
+                    }
+                    //faire tourner le processus id sur le cpi[j]
+
+                }
+            }
+            V(ID_SEM);
+            smp->compteur_ticks+=1;
+        }
+        if ( !stop ) usleep(TICK_DURATION_MS * 1000);
+
+        
     }
 
 
 }
-//analyse les requetes du shell ( a faire apres avoir fait shell )
+
 
