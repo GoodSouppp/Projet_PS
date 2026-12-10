@@ -29,18 +29,12 @@
 
 
 typedef enum {
-  BOOT,
   RUN_COMPUTE,
   RUN_SERVICE,
-  TOP,
-  CPU,
-  PCB,
   FREEZE,
   RESUME,
   STOP,
   CONT,
-  SHUTDOWN,
-  QUIT
 } type_cmd_t;
 
 typedef enum {
