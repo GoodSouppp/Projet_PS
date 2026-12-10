@@ -19,8 +19,8 @@
 #define MAX_CPUS 8
 #define MAX_TASKS 128
 #define TICK_DURATION_MS 100
-#define min 0
-#define max 5
+#define MIN 0
+#define MAX 5
 #define CHEMIN "simos.h"
 
 #define CLE_SMP 'M'
