@@ -54,7 +54,6 @@ typedef struct {
 
 typedef struct {
     int task_id;
-    pid_t real_pid;
     char binary_name[64];
     task_state_t state;
     int cpu_assigned;
