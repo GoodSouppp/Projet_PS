@@ -87,6 +87,7 @@ typedef struct {
   pid_t envoyeur_pid;
   int id_cible;
   char binary_name[64];
+  int nb;
   int argument1;
   int argument2;
 } msg_t;
