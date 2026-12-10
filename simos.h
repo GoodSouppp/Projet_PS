@@ -72,12 +72,13 @@ typedef struct {
 
 
 typedef struct {
-  int nb_cpus;
-  int quantum;
-  pid_t ordonanceur_pid;
-  int en_cours;
   cpu_t cpus[MAX_CPUS];
   pcb_t tasks[MAX_TASKS];
+  int id_prets[MAX_TASKS];
+  int tete;
+  int nb_prets;
+  int compteur_ticks;
+  int etat;
 } smp_t;
 
 typedef struct {
