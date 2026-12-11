@@ -20,7 +20,6 @@ int main(){
     int freeze = 0;
     int a, b, nb;
     int ID_SMP, ID_SEM, IDMSG;
-    int sig;
     struct sigaction sa;
     smp_t *smp;
     //setup des clés IPC
@@ -47,7 +46,7 @@ int main(){
     sa.sa_handler = signal_SIGTERM;
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0; 
-    if ( ( sig = sigaction(SIGTERM, &sa, NULL)) == -1 ){
+    if ( ( sigaction(SIGTERM, &sa, NULL)) == -1 ){
         detacher_smp(smp);
         perror("sigaction");
         exit(EXIT_FAILURE);
@@ -77,15 +76,15 @@ int main(){
                     }
                 }
             }
-            else if ( !stop && msg.cmd == RESUME ){
-                freeze = 0;
-                smp->etat = 1;
-                for ( int k = 0 ; k < MAX_TASKS ; k++ ){
-                    if ( smp->tasks[k].task_id != -1 && smp->tasks[k].state == STATE_RUNNING && smp->tasks[k].real_pid > 0 ){
-                        kill(smp->tasks[k].real_pid, SIGCONT);
-                    }
+        else if ( !stop && msg.cmd == RESUME ){
+            freeze = 0;
+            smp->etat = 1;
+            for ( int k = 0 ; k < MAX_TASKS ; k++ ){
+                if ( smp->tasks[k].task_id != -1 && smp->tasks[k].state == STATE_RUNNING && smp->tasks[k].real_pid > 0 ){
+                    kill(smp->tasks[k].real_pid, SIGCONT);
                 }
             }
+        }
             else if ( !stop && msg.cmd == STOP ){
                 id = msg.id_cible;
            
@@ -134,7 +133,7 @@ int main(){
         
         if ( !stop && freeze == 0 ){ //Si l'utilisateur ne nous a pas dit de freeze
             for ( j = 0 ; j < MAX_TASKS && !stop ; j ++ ){//On decremente le temps restant en IDLE des processus qui le sont
-                if ( smp->tasks[j].task_id != -1 && smp->tasks[j].state == 0){
+                if ( smp->tasks[j].task_id != -1 && smp->tasks[j].state == STATE_IDLE){
                     smp->tasks[j].temps_dodo_rest -= 1;
                     if ( smp->tasks[j].temps_dodo_rest <= 0){
                         smp->tasks[j].state = STATE_READY;
@@ -163,6 +162,7 @@ int main(){
                             
                                 id = retire_tete(smp);
                                 ajouter_proc_pret(smp, id);
+                                j--;
                             
                             }
                         }
