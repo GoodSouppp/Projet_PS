@@ -2,6 +2,8 @@
 #define FONCTIONS_H
 
 #include "simos.h"
+#include <string.h>
+
 
 union semun {//Structure pour le semaphore
    int val;

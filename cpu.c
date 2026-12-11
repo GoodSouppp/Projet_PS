@@ -108,7 +108,7 @@ int main (int argc, char * argv[]){
 	}else{//si on et dans le padre
 	  real_pid = pid;
 	  P(semaphore);
-	  smp->tasks[task_id].cpu_origine = id;
+	  smp->tasks[task_id].cpu_origin = id;
 	  smp->cpus[id].real_pid = pid;
 	  smp->tasks[task_id].real_pid = pid;
 	  smp->tasks[task_id].cpu_assigned = id;
