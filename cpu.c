@@ -1,6 +1,13 @@
 #include "fonctions.h"
 #include <string.h>
 
+volatile sig_atomic_t continu = 1;
+
+void handle_sigterm(int sig){
+  (void)sig;
+  continu = 0;
+}
+
 int main (int argc, char * argv[]){
   int status;
   int id;
@@ -16,6 +23,7 @@ int main (int argc, char * argv[]){
   int arg1, arg2;
   char str1[20], str2[20];//arg1 et arg2 mais leurs version str pour plus tard
   pid_t pid, res;
+  struct sigaction sa;
   
   //verif arguments
   if (argc < 2){
@@ -29,6 +37,16 @@ int main (int argc, char * argv[]){
     fprintf(stderr,"Erreur, (cpu.c) votre id de cpu doit être en 0 et MAX_CPUS (8)\n");
     exit(1);
   }
+
+  //on prepare notre sigaction si shutdown
+  sa.sa_handler = handle_sigterm;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0;
+  if (sigaction(SIGTERM, &sa, NULL) == -1) {
+    perror("sigaction SIGTERM (cpu.c)");
+    exit(1);
+  }
+  
   //genere cle pour sem et smp
   cle_smp = gen_cle(CLE_SMP);
   cle_sem = gen_cle(CLE_SEM);
@@ -56,29 +74,29 @@ int main (int argc, char * argv[]){
   smp->cpus[id].cpu_pid = getpid();
   V(semaphore);//on reouvre 
 
-  while (1){
+  while (continu){
     
-    P(semaphore);
+    if (P(semaphore)==-1){
+      if (!continu) break;
+      continue;
+    }
     etat = smp->etat;
     is_busy = smp->cpus[id].is_busy;
     task_id = smp->cpus[id].task_id;
-    V(semaphore);
     if (etat == 0){
+      V(semaphore);
       usleep(10000);
       continue;
     }
 
     if (is_busy == 1){
       if (task_id < 0 || task_id >= MAX_TASKS) { //verification si la tache existe ou est possible
-        P(semaphore);
         smp->cpus[id].is_busy = 0;
         smp->cpus[id].task_id = -1;
         smp->cpus[id].real_pid = -1;
         V(semaphore);
         continue;
       }
-      
-      P(semaphore);
       real_pid = smp->tasks[task_id].real_pid;
       strcpy(binary_name, smp->tasks[task_id].binary_name);//on colle le nom de l'executable necessaire a ce processus donc task_compute ou service
 
@@ -100,6 +118,7 @@ int main (int argc, char * argv[]){
 	//si on a une rreur
 	if (pid<0){
 	  perror("fork (cpu.c)");
+	  usleep(10000);
 	  continue; //pour eviter le waitpid
 	}else if (pid == 0){//si on est dans le fiston
 	  execl(chemin, binary_name, str1, str2, NULL);// on donne l'exe, le argv0, argv1 et argv2
@@ -135,43 +154,66 @@ int main (int argc, char * argv[]){
 	smp->tasks[task_id].state = STATE_RUNNING;
 	V(semaphore);
       }
-
-      while ((res = waitpid(real_pid, &status, WNOHANG | WUNTRACED)) == 0){
-	usleep(10000); //pour eviter de perdreen performa,ce avec un cpu trop utilisé
-      }
-      if (res>0){
-	P(semaphore);
-	if (WIFEXITED(status) || WIFSIGNALED(status)){//si on a fait task_compute alors la tache est fini on change donc l'etat en terminé
-	  smp->tasks[task_id].state = STATE_TERMINATED;
-	  //on libere le cpu
-	  smp->tasks[task_id].cpu_assigned = -1;
+      while (continu) {
+	while ((res = waitpid(real_pid, &status, WNOHANG | WUNTRACED)) == 0){
+	  usleep(10000); //pour eviter de perdreen performa,ce avec un cpu trop utilisé
+	}
+	if (!continu) break;
+	
+	if (res>0){
+	  P(semaphore);
+	  if (WIFEXITED(status) || WIFSIGNALED(status)){//si on a fait task_compute alors la tache est fini on change donc l'etat en terminé
+	    smp->tasks[task_id].state = STATE_TERMINATED;
+	    //on libere le cpu
+	    smp->tasks[task_id].cpu_assigned = -1;
+	    smp->cpus[id].is_busy = 0;
+	    smp->cpus[id].task_id = -1;
+	    smp->cpus[id].real_pid = -1;
+	    V(semaphore);
+	    break;
+	  }else if (WIFSTOPPED(status)){
+	    if (smp->etat == 0) {
+              //Dans le cas d'un freeze on attend resume
+              V(semaphore);
+              while (continu) {
+                if (P(semaphore) == -1) break;
+                etat = smp->etat;
+                V(semaphore);
+                if (etat == 1) break;
+                usleep(10000);
+              }
+              continue;
+	    }
+	    // si on a fait task_service alors la tache est en pause on change donc l'etat et le temps de dodo
+            if (smp->tasks[task_id].state == STATE_RUNNING) {
+              smp->tasks[task_id].state = STATE_IDLE;
+              smp->tasks[task_id].temps_dodo_rest = smp->tasks[task_id].argument2;
+            }
+            smp->tasks[task_id].cpu_assigned = -1;
+            smp->cpus[id].is_busy = 0;
+            smp->cpus[id].task_id = -1;
+            smp->cpus[id].real_pid = -1;
+            V(semaphore);
+            break;
+	  }
+	  V(semaphore);
+	}else{//si res<0
+	  if (errno == EINTR) continue;
+	  perror("waitpid (cpu.c)");
+	  P(semaphore);
+	  if (smp->tasks[task_id].cpu_assigned == id) {
+	    smp->tasks[task_id].cpu_assigned = -1;
+	  }
 	  smp->cpus[id].is_busy = 0;
 	  smp->cpus[id].task_id = -1;
 	  smp->cpus[id].real_pid = -1;
-	}else if (WIFSTOPPED(status)){// si on a fait task_server alors la tache est en pause on change donc l'etat et le temps de dodo
-	  if (smp->tasks[task_id].state == STATE_RUNNING) {
-            smp->tasks[task_id].state = STATE_IDLE;
-            smp->tasks[task_id].temps_dodo_rest = smp->tasks[task_id].argument2;
-          }
-          smp->tasks[task_id].cpu_assigned = -1;
-          smp->cpus[id].is_busy = 0;
-          smp->cpus[id].task_id = -1;
-          smp->cpus[id].real_pid = -1;
-        }
-	V(semaphore);
-      }else{//si res<0 
-	perror("waitpid (cpu.c)");
-        P(semaphore);
-        if (smp->tasks[task_id].cpu_assigned == id) {
-          smp->tasks[task_id].cpu_assigned = -1;
-        }
-        smp->cpus[id].is_busy = 0;
-        smp->cpus[id].task_id = -1;
-        smp->cpus[id].real_pid = -1;
-        V(semaphore);
+	  V(semaphore);
+	  break;
+	}
       }
       
     }else{
+      V(semaphore);
       usleep(10000); //pareil que tout à l'heure pour eviter qu'il tourne trop pour rien, n ajoute un peu de delay pour ralentir la demande au cpu
     }
     
