@@ -1,6 +1,122 @@
 #include <string.h>
 #include "fonctions.h"
 
+void boot(smp_t **smp, int *demarre, int *shmid, int *semaphore, int *file_mess, pid_t *pid_noyau, pid_t cpus[]) {
+  key_t cle_smp, cle_sem, cle_fm;
+  pid_t pid;
+  char id_en_str[16];
+  int i, j;
+
+  //on regarde si l'OS a pas déjà démarré sinon bug
+  if (*demarre == 1) {
+    fprintf(stderr, "Erreur (Shell.c) SimOS a déjà démarré !\n");
+    return;
+  }
+  //on creer les cles des IPC
+  cle_smp = gen_cle(CLE_SMP);
+  cle_sem = gen_cle(CLE_SEM);
+  cle_fm = gen_cle(CLE_FM);
+  if (cle_smp == -1 || cle_sem == -1 || cle_fm == -1) {
+    return;
+  }
+  //on creer les 3 IPC avec les cles et on verifie bien a chaque fois sinon on vide ceux déjà créés
+  *shmid = creer_smp(cle_smp);
+  if (*shmid == -1) {
+    return;
+  }
+  *smp = attacher_smp(*shmid);
+  if (*smp == (void *)-1) {
+    *smp = NULL;
+    detruire_smp(*shmid);
+    return;
+  }
+  *semaphore = creer_sem(cle_sem);
+  if (*semaphore == -1) {
+    detacher_smp(*smp);
+    *smp = NULL;
+    detruire_smp(*shmid);
+    return;
+  }
+  *file_mess = msgget(cle_fm, IPC_CREAT | IPC_EXCL | 0660);
+  if (*file_mess == -1) {
+    perror("msgget boot (Shell.c)");
+    detruire_sem(*semaphore);
+    detacher_smp(*smp);
+    *smp = NULL;
+    detruire_smp(*shmid);
+    return;
+  }
+
+  //on initialise la memoire partagee avec la protection P (fermeture) et V (ouverture)
+  if (P(*semaphore) == -1) {
+    msgctl(*file_mess, IPC_RMID, NULL);
+    detruire_sem(*semaphore);
+    detacher_smp(*smp);
+    *smp = NULL;
+    detruire_smp(*shmid);
+    return;
+  }
+  **smp = init_smp();
+  V(*semaphore);
+
+  //on lance mtn le processus d'ordonnance
+  pid = fork();
+  if (pid < 0) { //erreur
+    perror("fork ordonance (shell)");
+    msgctl(*file_mess, IPC_RMID, NULL);
+    detruire_sem(*semaphore);
+    detacher_smp(*smp);
+    *smp = NULL;
+    detruire_smp(*shmid);
+    return;
+  } else if (pid == 0) { //dans le fils
+    //on lance l'ordonanceur
+    execl("./ordonanceur", "ordonanceur", NULL);
+    perror("execl odonance (Shell.c)");
+    exit(1);
+  } else {
+    *pid_noyau = pid;
+  }
+
+  for (i = 0; i < MAX_CPUS; i++) {
+    snprintf(id_en_str, sizeof(id_en_str), "%d", i); //transforme int id en str id
+    pid = fork();
+    if (pid < 0) { //erreur
+      perror("fork cpu (shell)");
+      //en plus des ipc on doit tuer le noyau déjà créé et les cpu d'avant
+      if (kill(*pid_noyau, SIGTERM) == -1 && errno != ESRCH) {
+        perror("kill noyau fork cpu (Shell.c)");
+      }
+      waitpid(*pid_noyau, NULL, 0);
+
+      for (j = 0; j < i; j++) {
+        if (kill(cpus[j], SIGTERM) == -1 && errno != ESRCH) {
+          perror("kill cpu dork cpu (Shell.c)");
+        }
+        waitpid(cpus[j], NULL, 0);
+      }
+
+      msgctl(*file_mess, IPC_RMID, NULL);
+      detruire_sem(*semaphore);
+      detacher_smp(*smp);
+      *smp = NULL;
+      detruire_smp(*shmid);
+      return;
+    } else if (pid == 0) { //dans le fils
+      //on lance un cpu
+      execl("./cpu", "cpu", id_en_str, NULL);
+      perror("execl cpu (Shell.c)");
+      exit(1);
+    } else {
+      P(*semaphore);
+      (*smp)->cpus[i].cpu_pid = pid;
+      V(*semaphore);
+      cpus[i] = pid;
+    }
+  }
+  *demarre = 1;
+}
+
 char *str_etat(task_state_t etat) {//pour affiche l'etat d'une tache
   switch (etat) {
   case STATE_READY:      return "READY";
@@ -30,14 +146,18 @@ void afficher_task(smp_t*smp, int i){
 void down(smp_t **smp, int *demarre, int shmid, int semaphore, int file_mess, pid_t pid_noyau, pid_t cpus[]) {
   int i;
   //on arrete ici tout ce qui est vivant avant de coper le programme
-  //on commence par le noyau pour evitr les nouvelles taches
-  if (kill(pid_noyau, SIGTERM) == -1 && errno != ESRCH) {
-    perror("kill noyau shutdown (Shell.c)");
+  //on kill les taches vivantes
+  P(semaphore);
+  (*smp)->etat = 0;
+  for (i = 0; i < MAX_TASKS; i++) {
+    if ((*smp)->tasks[i].task_id != -1 && (*smp)->tasks[i].state != STATE_TERMINATED && (*smp)->tasks[i].real_pid > 0) {
+      if (kill((*smp)->tasks[i].real_pid, SIGKILL) == -1 && errno != ESRCH) {
+        perror("kill tasks shutdown (Shell.c)");
+      }
+    }
   }
-  if (waitpid(pid_noyau, NULL, 0) == -1) {
-    perror("waitpid noyau shutdown (Shell.c)");
-  }
-
+  V(semaphore);
+  
   //on arrete les cpu et on attend leurs fermetures
   for (i = 0; i < MAX_CPUS; i++) {
     if (kill(cpus[i], SIGTERM) == -1 && errno != ESRCH) {
@@ -48,16 +168,13 @@ void down(smp_t **smp, int *demarre, int shmid, int semaphore, int file_mess, pi
     }
   }
 
-  //on kill les taches vivantes
-  P(semaphore);
-  for (i = 0; i < MAX_TASKS; i++) {
-    if ((*smp)->tasks[i].task_id != -1 && (*smp)->tasks[i].state != STATE_TERMINATED && (*smp)->tasks[i].real_pid > 0) {
-      if (kill((*smp)->tasks[i].real_pid, SIGKILL) == -1 && errno != ESRCH) {
-        perror("kill tasks shutdown (Shell.c)");
-      }
-    }
+  //on kill le noyau pour evitr les nouvelles taches
+  if (kill(pid_noyau, SIGTERM) == -1 && errno != ESRCH) {
+    perror("kill noyau shutdown (Shell.c)");
   }
-  V(semaphore);
+  if (waitpid(pid_noyau, NULL, 0) == -1) {
+    perror("waitpid noyau shutdown (Shell.c)");
+  }
 
   //et on detruit les ipc
   if (detacher_smp(*smp) == -1) {
@@ -86,15 +203,22 @@ int main() {
   int len;
   int demarre = 0;
   int shmid = -1, semaphore=-1, file_mess=-1;
-  key_t cle_smp, cle_sem, cle_fm;
-  pid_t pid_noyau = -1, pid;
+  pid_t pid_noyau = -1;
   pid_t cpus[MAX_CPUS];
-  char id_en_str[16];
   int i, k, j;
   msg_t msg;
   int id_cible;
   int nb, a, b;
   char infos[40];
+  struct sigaction sa;
+  
+  sa.sa_handler = SIG_IGN;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0;
+  if (sigaction(SIGINT, &sa, NULL) == -1) {
+    perror("sigaction SIGINT (Shell.c)");
+    exit(1);
+  }
   
   while (!quitter) {
     printf("\n>> ");
@@ -110,113 +234,7 @@ int main() {
     }
     
     if (strcmp(line, "boot") == 0) {
-      //on regarde si l'OS a pas déjà démarré sinon bug
-      if (demarre == 1){
-	fprintf(stderr, "Erreur (Shell.c) SimOS a déjà démarré !\n");
-	continue;
-      }
-      //on creer les cles des IPC
-      cle_smp = gen_cle(CLE_SMP);
-      cle_sem = gen_cle(CLE_SEM);
-      cle_fm = gen_cle(CLE_FM);
-      if (cle_smp == -1 || cle_sem == -1 || cle_fm == -1) {
-	continue;
-      }
-      //on creer les 3 IPC avec les cles et on verifie bien a chaque fois sinon on vide ceux déjà créés
-      shmid = creer_smp(cle_smp);
-      if (shmid == -1){
-	continue;
-      }
-      smp = attacher_smp(shmid);
-      if (smp == (void*)-1){
-	smp = NULL;
-	detruire_smp(shmid);
-	continue;
-      }
-      semaphore = creer_sem(cle_sem);
-      if (semaphore == -1) {
-	detacher_smp(smp);
-	smp = NULL;
-	detruire_smp(shmid);
-	continue;
-      }
-      file_mess = msgget(cle_fm, IPC_CREAT | IPC_EXCL | 0660);
-      if (file_mess == -1) {
-	perror("msgget boot (Shell.c)");
-	detruire_sem(semaphore);
-	detacher_smp(smp);
-	smp = NULL;
-	detruire_smp(shmid);
-	continue;
-      }
-      
-      //on initialise la memoire partagee avec la protection P (fermeture) et V (ouverture)
-      if (P(semaphore) == -1){
-	msgctl(file_mess, IPC_RMID, NULL);
-	detruire_sem(semaphore);
-	detacher_smp(smp);
-	smp = NULL;
-	detruire_smp(shmid);
-	continue;
-      }
-      *smp = init_smp();
-      V(semaphore);
-      //on lance mtn le processus d'ordonnance
-      pid = fork();
-      if (pid < 0){//erreur
-	perror("fork ordonance (shell)");
-	msgctl(file_mess, IPC_RMID, NULL);
-	detruire_sem(semaphore);
-	detacher_smp(smp);
-	smp = NULL;
-	detruire_smp(shmid);
-	continue;
-      }else if (pid == 0){//dans le fils
-	//on lance l'ordonanceur
-	execl("./ordonanceur", "ordonanceur", NULL);
-	perror("execl odonance (Shell.c)");
-	exit(1);
-      }else{
-	pid_noyau = pid;
-      }
-
-      for (i = 0; i<MAX_CPUS; i++){
-	snprintf(id_en_str, sizeof(id_en_str), "%d", i);//transforme int id en str id
-	pid = fork();
-	if (pid < 0){//erreur
-	  perror("fork cpu (shell)");
-	  //en plus des ipc on doit tuer le noyau déjà créé et les cpu d'avant
-	  if (kill(pid_noyau, SIGTERM) == -1 && errno != ESRCH) {
-	    perror("kill noyau fork cpu (Shell.c)");
-	  }
-	  waitpid(pid_noyau, NULL, 0);
-
-	  for (j = 0; j < i; j++) {
-	    if (kill(cpus[j], SIGTERM) == -1 && errno != ESRCH) {
-	      perror("kill cpu dork cpu (Shell.c)");
-	    }
-	    waitpid(cpus[j], NULL, 0);
-	  }
-
-	  msgctl(file_mess, IPC_RMID, NULL);
-	  detruire_sem(semaphore);
-	  detacher_smp(smp);
-	  smp = NULL;
-	  detruire_smp(shmid);
-	  exit(1);
-	}else if (pid == 0){//dans le fils
-	  //on lance un cpu
-	  execl("./cpu", "cpu", id_en_str, NULL);
-	  perror("execl cpu (Shell.c)");
-	  exit(1);
-	}else{
-	  P(semaphore);
-	  smp->cpus[i].cpu_pid = pid;
-	  V(semaphore);
-	  cpus[i] = pid;
-	}
-      }
-      demarre = 1;
+      boot(&smp, &demarre, &shmid, &semaphore, &file_mess, &pid_noyau, cpus);
     }else if (strcmp(line, "quit") == 0) {
       if (demarre == 1){
 	fprintf(stderr, "Erreur, vous devez faire un shutdown avant de quit.\n");
@@ -275,7 +293,7 @@ int main() {
       msg.argument1 = a;
       msg.argument2 = b;
       msg.nb = nb;
-      if (nb <= 0 || a>b){
+      if (nb <= 0 || a <= 0 || b <= 0 || a>b){
 	fprintf(stderr, "Erreur, (run compute) vous devez avoir un nombre > 0 et arg1<=arg2\n");
       }else if (msgsnd(file_mess, &msg, sizeof(msg) - sizeof(long), 0) == -1){
 	perror("msgsnd run_compute (Shell.c)");
@@ -290,7 +308,7 @@ int main() {
       msg.argument1 = a;
       msg.argument2 = b;
       msg.nb = nb;
-      if (nb <= 0 || a>b){
+      if (nb <= 0 || a <= 0 || b <= 0){
 	fprintf(stderr, "Erreur, (run service) vous devez avoir un nombre > 0 et arg1<=arg2\n");
       }else if (msgsnd(file_mess, &msg, sizeof(msg) - sizeof(long), 0) == -1){
 	perror("msgsnd run_service (Shell.c)");
