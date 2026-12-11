@@ -1,30 +1,37 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -g
-TARGETS = simos kernel cpu compute service
-OBJS_COMMON = utilitaires.o
 
-all: $(TARGETS)
+EXECS = Shell ordonanceur cpu compute service
+OBJS = fonctions.o Shell.o ordonanceur.o cpu.o
 
-simos: simos.o $(OBJS_COMMON)
+all: $(EXECS)
+
+Shell: Shell.o fonctions.o
 	$(CC) $(CFLAGS) -o $@ $^
 
-kernel: kernel.o $(OBJS_COMMON)
+ordonanceur: ordonanceur.o fonctions.o
 	$(CC) $(CFLAGS) -o $@ $^
 
-cpu: cpu.o $(OBJS_COMMON)
+cpu: cpu.o fonctions.o
 	$(CC) $(CFLAGS) -o $@ $^
 
-compute: compute.o
-	$(CC) $(CFLAGS) -o $@ $^
+compute: task_compute.c simos.h
+	$(CC) $(CFLAGS) -o $@ task_compute.c
 
-service: service.o
-	$(CC) $(CFLAGS) -o $@ $^
+service: task_service.c simos.h
+	$(CC) $(CFLAGS) -o $@ task_service.c
 
-%.o: %.c simos.h
-	$(CC) $(CFLAGS) -c $< -o $@
+fonctions.o: fonctions.c fonctions.h simos.h
+	$(CC) $(CFLAGS) -c $<
+
+Shell.o: Shell.c fonctions.h simos.h
+	$(CC) $(CFLAGS) -c $<
+
+ordonanceur.o: ordonanceur.c ordonanceur.h fonctions.h simos.h
+	$(CC) $(CFLAGS) -c $<
+
+cpu.o: cpu.c fonctions.h simos.h
+	$(CC) $(CFLAGS) -c $<
 
 clean:
-	rm -f .o $(TARGETS)
-
-archive: clean
-	tar -czvf L3_PROJET_Berdiel_Mael_Claude_Martin.tgz .c .h Makefile
+	rm -f $(OBJS) $(EXECS)

@@ -122,6 +122,14 @@ int main (int argc, char * argv[]){
 	//si on a une rreur
 	if (pid<0){
 	  perror("fork (cpu.c)");
+    if (P(semaphore) != -1) {
+	    smp->tasks[task_id].state = STATE_TERMINATED;
+	    smp->tasks[task_id].cpu_assigned = -1;
+	    smp->cpus[id].is_busy = 0;
+	    smp->cpus[id].task_id = -1;
+	    smp->cpus[id].real_pid = -1;
+	    V(semaphore);
+	  }
 	  usleep(10000);
 	  continue; //pour eviter le waitpid
 	}else if (pid == 0){//si on est dans le fiston
@@ -154,6 +162,7 @@ int main (int argc, char * argv[]){
 	  continue;
 	}
 	if (P(semaphore) == -1) break;
+  smp->cpus[id].real_pid = real_pid;
 	smp->tasks[task_id].cpu_assigned = id;
 	smp->tasks[task_id].state = STATE_RUNNING;
 	V(semaphore);
@@ -168,6 +177,7 @@ int main (int argc, char * argv[]){
 	  if (P(semaphore) == -1) break;
 	  if (WIFEXITED(status) || WIFSIGNALED(status)){//si on a fait task_compute alors la tache est fini on change donc l'etat en terminé
 	    smp->tasks[task_id].state = STATE_TERMINATED;
+      smp->tasks[task_id].real_pid = -1;
 	    //on libere le cpu
 	    smp->tasks[task_id].cpu_assigned = -1;
 	    smp->cpus[id].is_busy = 0;
