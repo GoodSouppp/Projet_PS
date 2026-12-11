@@ -86,16 +86,17 @@ int V(int ID){
     if ( r == -1 ){perror("V"); return -1;}
     return r;
 }
- 
+
 int detruire_sem(int ID){
-    int r = semctl(ID, 0, IPC_RMID, NULL);
+    union semun arg;
+    arg.val = 0;
+    int r = semctl(ID, 0, IPC_RMID, arg);
     if ( r == -1 ){perror("detruire_sem"); return -1;}
     return 1;
 }
  
-
 int ajouter_proc_pret(smp_t *smp, int id ){//Ajoute un processus dans la liste des processus prets ( circulaire pour le coté pratique )
-    
+    if ( id < 0 || id >= MAX_TASKS ) return -1;
     if ( smp->nb_prets == MAX_TASKS ){
         return -1;
     }
@@ -103,6 +104,20 @@ int ajouter_proc_pret(smp_t *smp, int id ){//Ajoute un processus dans la liste d
     smp->nb_prets += 1;
     return 1;
 }
+
+/*int ajouter_proc_pret(smp_t *smp, int id ){
+    
+    for ( int k = 0 ; k < smp->nb_prets ; k++ ){
+        if ( smp->id_prets[(smp->tete + k) % MAX_TASKS] == id ) return 1;
+    }
+    if ( smp->nb_prets == MAX_TASKS ){
+        return -1;
+    }
+    smp->id_prets[(smp->tete + smp->nb_prets) % MAX_TASKS] = id;
+    smp->nb_prets += 1;
+    return 1;
+}*/
+
 int retire_tete(smp_t *smp){//enleve la tete de la liste de processus prets et renvoie son ID
     if (smp->nb_prets == 0) return -1;
     int id_retire = smp->id_prets[smp->tete];
@@ -112,11 +127,21 @@ int retire_tete(smp_t *smp){//enleve la tete de la liste de processus prets et r
     return id_retire;
 }
 
-int insere_proc(smp_t *smp, pcb_t proc){//Ajoute un processus dans la liste des processus entrés
-    int i;
+int insere_proc(smp_t *smp, pcb_t proc){
     int ret = -1;
-    for ( i = 0 ; i < MAX_TASKS && ret == -1; i ++ ){
-        if ( smp->tasks[i].task_id == - 1) proc.task_id = i, ret = i, smp->tasks[i] = proc;
+    for ( int i = 0 ; i < MAX_TASKS && ret == -1; i++ ){
+        if ( smp->tasks[i].task_id == -1 ){
+            proc.task_id = i;
+            smp->tasks[i] = proc;
+            ret = i;
+        }
+    }
+    for ( int i = 0 ; i < MAX_TASKS && ret == -1; i++ ){
+        if ( smp->tasks[i].state == STATE_TERMINATED && smp->tasks[i].cpu_assigned == -1 ){
+            proc.task_id = i;
+            smp->tasks[i] = proc;
+            ret = i;
+        }
     }
     return ret;
 }
