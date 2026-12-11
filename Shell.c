@@ -71,8 +71,8 @@ void boot(smp_t **smp, int *demarre, int *shmid, int *semaphore, int *file_mess,
     return;
   } else if (pid == 0) { //dans le fils
     //on lance l'ordonanceur
-    execl("./ordonanceur", "ordonanceur", NULL);
-    perror("execl odonance (Shell.c)");
+    execlp("./ordonanceur", "ordonanceur", NULL);
+    perror("execlp odonance (Shell.c)");
     exit(1);
   } else {
     *pid_noyau = pid;
@@ -104,8 +104,8 @@ void boot(smp_t **smp, int *demarre, int *shmid, int *semaphore, int *file_mess,
       return;
     } else if (pid == 0) { //dans le fils
       //on lance un cpu
-      execl("./cpu", "cpu", id_en_str, NULL);
-      perror("execl cpu (Shell.c)");
+      execlp("./cpu", "cpu", id_en_str, NULL);
+      perror("execlp cpu (Shell.c)");
       exit(1);
     } else {
       P(*semaphore);

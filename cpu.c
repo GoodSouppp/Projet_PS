@@ -133,8 +133,8 @@ int main (int argc, char * argv[]){
 	  usleep(10000);
 	  continue; //pour eviter le waitpid
 	}else if (pid == 0){//si on est dans le fiston
-	  execl(chemin, binary_name, str1, str2, NULL);// on donne l'exe, le argv0, argv1 et argv2
-	  perror("execl (cpu.c)");
+	  execlp(chemin, binary_name, str1, str2, NULL);// on donne l'exe, le argv0, argv1 et argv2
+	  perror("execlp (cpu.c)");
 	  exit(1);
 	}else{//si on et dans le padre
 	  real_pid = pid;
