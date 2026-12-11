@@ -7,7 +7,7 @@ Projet de **Programmation Système** développé en langage C. Il simule le fonc
 ## Équipe & Dépôt
 
 **[Maël BERDIEL & Martin CLAUDE]**
-* **Dépôt GitHub :** [https://github.com/GoodSouppp/Projet_PS](GITHUB)
+* **Dépôt GitHub :** [https://github.com/GoodSouppp/Projet_PS](https://github.com/GoodSouppp/Projet_PS)
 
 ---
 
