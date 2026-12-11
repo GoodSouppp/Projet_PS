@@ -309,7 +309,7 @@ int main() {
       msg.argument2 = b;
       msg.nb = nb;
       if (nb <= 0 || a <= 0 || b <= 0){
-	fprintf(stderr, "Erreur, (run service) vous devez avoir un nombre > 0 et arg1<=arg2\n");
+	fprintf(stderr, "Erreur, (run service) vous devez avoir un nombre > 0\n");
       }else if (msgsnd(file_mess, &msg, sizeof(msg) - sizeof(long), 0) == -1){
 	perror("msgsnd run_service (Shell.c)");
       }
