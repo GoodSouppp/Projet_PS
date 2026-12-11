@@ -55,40 +55,39 @@ int main(){
     
     while (!stop){//Boucle principale
         if (P(ID_SEM) == -1){
-            if (errno == EINTR && stop) break;
-            if (errno == EINTR) continue;
             detacher_smp(smp);
             exit(EXIT_FAILURE);
         }
 
         r = msgrcv(IDMSG, &msg, sizeof(msg_t) - sizeof(long), 0, IPC_NOWAIT);
         if (r < 0){
-            if ( errno == EINTR ){
-                //signal arret recu, arret propre
-                V(ID_SEM);
-                if (stop) break;
-                continue;
+            if ( errno != ENOMSG ) {
+                //cas d'echec ou d'erreur de la fonction autre que pas de message recu, on stop
+                detacher_smp(smp); 
+                perror("Erreur réception msg"); 
+                V(ID_SEM);  exit(EXIT_FAILURE);
             }
-            else if ( errno != ENOMSG ) {detacher_smp(smp); perror("Erreur réception msg"); V(ID_SEM);  exit(EXIT_FAILURE);}
         }
         else{
-            if ( !stop && msg.cmd == FREEZE ){
+            if ( !stop && msg.cmd == FREEZE ){//Message freeze
                 smp->etat = 0;
                 for ( int k = 0 ; k < MAX_TASKS ; k++ ){
                     if ( smp->tasks[k].task_id != -1 && smp->tasks[k].state == STATE_RUNNING && smp->tasks[k].real_pid > 0 ){
+                        //On envoie un signal SIGSTOP à tous les processus qui tournent
                         kill(smp->tasks[k].real_pid, SIGSTOP);
                     }
                 }
             }
-            else if ( !stop && msg.cmd == RESUME ){
+            else if ( !stop && msg.cmd == RESUME ){//message resume
                 smp->etat = 1;
                 for ( int k = 0 ; k < MAX_TASKS ; k++ ){
                     if ( smp->tasks[k].task_id != -1 && smp->tasks[k].state == STATE_RUNNING && smp->tasks[k].real_pid > 0 ){
+                        //On envoie un signal pour reprendre ( ce n'est pas le state du processus qui change c'est pour ça qu'il run toujours, mais bien le state du smp )
                         kill(smp->tasks[k].real_pid, SIGCONT);
                     }
                 }
             }
-            else if ( !stop && msg.cmd == STOP ){
+            else if ( !stop && msg.cmd == STOP ){ //Stop un processus
                 id = msg.id_cible;
            
                 if ( id >=0 && id < MAX_TASKS && smp->tasks[id].task_id == id &&  smp->tasks[id].state != STATE_TERMINATED && smp->tasks[id].state != STATE_SUSPENDED){
@@ -96,9 +95,11 @@ int main(){
                  
                     if ( pid <= 0 ){
                         smp->tasks[id].state = STATE_SUSPENDED;
+                        //On stop le processus
                     }
                     else if ( kill(pid, SIGSTOP) == -1 ){
                         perror("Kill processus, on le garde, veuillez réessayer");
+                        //Erreur  lors de la suspension, on ignore c'est plus simple
                     }
                     else {
                         smp->tasks[id].state = STATE_SUSPENDED;
@@ -106,15 +107,17 @@ int main(){
                 }
                 
             }
-            else if ( !stop && msg.cmd == CONT ){
+            else if ( !stop && msg.cmd == CONT ){//Message continuer
                 id = msg.id_cible;
                 if ( id >= 0 && id < MAX_TASKS && smp->tasks[id].task_id == id && smp->tasks[id].state == STATE_SUSPENDED ){
                     int deja = 0, k;
                     for ( k = 0 ; k < smp->nb_prets ; k ++ ) {
                         if ( smp->id_prets[(smp->tete + k) % MAX_TASKS] == id ) deja = 1;
+                        //Est ce que le processess est deja dans la liste de prets (possible erreur)
                     }
-                    smp->tasks[id].state = STATE_READY;
+                    smp->tasks[id].state = STATE_READY;//repasse à ready dans la liste de taches
                     if ( !deja && ajouter_proc_pret(smp, id) == -1 ){
+                        //dans le cas où n'est pas dans la liste des prets, et ne peut pas y rentrer
                         fprintf(stderr, "File pleine, impossible de relancer %d\n", id);
                     }
                 }
@@ -134,7 +137,7 @@ int main(){
             }//creer nb processus COMPUTE avec a et b
         }
         
-        if ( !stop && smp->etat == 1 ){ //Si l'utilisateur ne nous a pas dit de freeze
+        if ( !stop && smp->etat == 1 ){ //Si l'utilisateur ne nous a pas dit de freeze freeze vaut 1
             for ( j = 0 ; j < MAX_TASKS && !stop ; j ++ ){//On decremente le temps restant en IDLE des processus qui le sont
                 if ( smp->tasks[j].task_id != -1 && smp->tasks[j].state == STATE_IDLE){
                     smp->tasks[j].temps_dodo_rest -= 1;
@@ -142,6 +145,7 @@ int main(){
                         smp->tasks[j].state = STATE_READY;
                         res = ajouter_proc_pret(smp, smp->tasks[j].task_id);
                         if ( res == -1 ) fprintf(stdout, "Plus de place pour ajouter un processus\n");
+                        //si plus de place dans la file, on l'oublie
                     }
                 }
             }
@@ -159,18 +163,21 @@ int main(){
                         if (id >= 0){
 
                             if ( smp->tasks[id].cpu_origin != j && smp->tasks[id].cpu_origin != -1 ){
+                                //si le processus a deja eu un cpu assigné seul lui peut le reprendre pour des problèmes de waitpid ( raison pour laquelle on garde le pid du cpu )
                                 if ( smp->cpus[smp->tasks[id].cpu_origin].is_busy == 0 ){
                                     id = retire_tete(smp);
                                     smp->cpus[smp->tasks[id].cpu_origin].is_busy = 1;
                                     smp->cpus[smp->tasks[id].cpu_origin].task_id = id;
                                 }  
                                 else{
+                                    //si le processus en tete bloque, on le renvoie derrière
                                     id = retire_tete(smp);
                                     ajouter_proc_pret(smp, id);
                                 }
                             }
 
                             else if ( smp->tasks[id].cpu_origin == -1 || smp->tasks[id].cpu_origin == j ){
+                                //sinon si on peut le remettre dans j on le fait
                                 id = retire_tete(smp);
                                 
                                 smp->cpus[j].is_busy = 1;
@@ -179,12 +186,12 @@ int main(){
                         }
                     }
                 }
-                else {
+                else {//sinon on incrémentes le nb de ticks utilisés par le processus
                     id = smp->cpus[j].task_id;
                     if ( id >= 0 ) smp->tasks[id].ticks_consumed ++;
                 }
             }
-            smp->compteur_ticks+=1;
+            smp->compteur_ticks+=1;//incremente ticks
            
             
         }

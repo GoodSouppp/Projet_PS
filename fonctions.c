@@ -105,18 +105,7 @@ int ajouter_proc_pret(smp_t *smp, int id ){//Ajoute un processus dans la liste d
     return 1;
 }
 
-/*int ajouter_proc_pret(smp_t *smp, int id ){
-    
-    for ( int k = 0 ; k < smp->nb_prets ; k++ ){
-        if ( smp->id_prets[(smp->tete + k) % MAX_TASKS] == id ) return 1;
-    }
-    if ( smp->nb_prets == MAX_TASKS ){
-        return -1;
-    }
-    smp->id_prets[(smp->tete + smp->nb_prets) % MAX_TASKS] = id;
-    smp->nb_prets += 1;
-    return 1;
-}*/
+
 
 int retire_tete(smp_t *smp){//enleve la tete de la liste de processus prets et renvoie son ID
     if (smp->nb_prets == 0) return -1;
@@ -153,7 +142,7 @@ int creer_nb_proc(int nb, int a, int b, int type, smp_t * smp){//créé nb proce
     int inser = 1;
     int ret = 1;
     for ( i = 0 ; i < nb && ret != -1 ; i ++ ){
-        pcb_t proc;
+        pcb_t proc; //initialisé ici pour en refaire un neuf a chaque fois
         proc.argument1 = a;
         proc.argument2 = b;
         if (type == RUN_COMPUTE) {
@@ -161,12 +150,12 @@ int creer_nb_proc(int nb, int a, int b, int type, smp_t * smp){//créé nb proce
         } 
         else if (type == RUN_SERVICE) {
             strcpy(proc.binary_name, "service");
-        }
+        }//on met son nom d executable
         else {
             fprintf(stderr, "Le processus entré est invalide, annulation de l'insertion\n"), ret = -1;
             inser = 0;
         }
-        if ( inser ){
+        if ( inser ){//on le paramètre puis l'envoie dans la liste des prets et dans les processus
             proc.ticks_consumed = 0;
             proc.temps_dodo_rest = 0;
             proc.state = STATE_READY;
