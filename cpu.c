@@ -70,7 +70,10 @@ int main (int argc, char * argv[]){
   }
 
   //on enregistre le pid du cpu dans sa propre case de la meoire
-  P(semaphore);//on ferme le semaphore
+  if (P(semaphore) == -1) {
+    detacher_smp(smp);
+    exit(1);
+  }//on ferme le semaphore
   smp->cpus[id].cpu_pid = getpid();
   V(semaphore);//on reouvre 
 
@@ -107,6 +110,7 @@ int main (int argc, char * argv[]){
 
       //si noter real_pid est 0 ou -1 on doit lancer une nouvelle tâche
       if (real_pid<=0){
+	if (!continu) break; // on evite de fork pendant shutdown
 	//on prepare le chemin de l'exe
 	snprintf(chemin, sizeof(chemin), "./%s", binary_name);
 	//on transforme nos argument en chaine pour la ligne de commande
@@ -126,7 +130,7 @@ int main (int argc, char * argv[]){
 	  exit(1);
 	}else{//si on et dans le padre
 	  real_pid = pid;
-	  P(semaphore);
+	  if (P(semaphore) == -1) break;
 	  smp->tasks[task_id].cpu_origin = id;
 	  smp->cpus[id].real_pid = pid;
 	  smp->tasks[task_id].real_pid = pid;
@@ -138,7 +142,7 @@ int main (int argc, char * argv[]){
       }else {//sinon dans le cas où il y a deja une tache on la relance
 	if (kill(real_pid, SIGCONT) == -1) {//on relance la tache 
           perror("kill SIGCONT (cpu.c)");
-          P(semaphore);
+          if (P(semaphore) == -1) break;
           if (errno == ESRCH) {
             smp->tasks[task_id].state = STATE_TERMINATED;
           }
@@ -149,19 +153,19 @@ int main (int argc, char * argv[]){
 	  V(semaphore);
 	  continue;
 	}
-	P(semaphore);
+	if (P(semaphore) == -1) break;
 	smp->tasks[task_id].cpu_assigned = id;
 	smp->tasks[task_id].state = STATE_RUNNING;
 	V(semaphore);
       }
       while (continu) {
-	while ((res = waitpid(real_pid, &status, WNOHANG | WUNTRACED)) == 0){
+	while (continu && (res = waitpid(real_pid, &status, WNOHANG | WUNTRACED)) == 0){
 	  usleep(10000); //pour eviter de perdreen performa,ce avec un cpu trop utilisé
 	}
 	if (!continu) break;
 	
 	if (res>0){
-	  P(semaphore);
+	  if (P(semaphore) == -1) break;
 	  if (WIFEXITED(status) || WIFSIGNALED(status)){//si on a fait task_compute alors la tache est fini on change donc l'etat en terminé
 	    smp->tasks[task_id].state = STATE_TERMINATED;
 	    //on libere le cpu
@@ -182,6 +186,18 @@ int main (int argc, char * argv[]){
                 if (etat == 1) break;
                 usleep(10000);
               }
+              if (!continu) break;
+              // Si la tâche a été suspendue (stop <id>) pendant le freeze, on libère le CPU
+              if (P(semaphore) == -1) break;
+              if (smp->tasks[task_id].state != STATE_RUNNING) {
+                smp->tasks[task_id].cpu_assigned = -1;
+                smp->cpus[id].is_busy = 0;
+                smp->cpus[id].task_id = -1;
+                smp->cpus[id].real_pid = -1;
+                V(semaphore);
+                break;
+              }
+              V(semaphore);
               continue;
 	    }
 	    // si on a fait task_service alors la tache est en pause on change donc l'etat et le temps de dodo
@@ -200,7 +216,7 @@ int main (int argc, char * argv[]){
 	}else{//si res<0
 	  if (errno == EINTR) continue;
 	  perror("waitpid (cpu.c)");
-	  P(semaphore);
+	  if (P(semaphore) == -1) break;
 	  if (smp->tasks[task_id].cpu_assigned == id) {
 	    smp->tasks[task_id].cpu_assigned = -1;
 	  }
@@ -219,7 +235,7 @@ int main (int argc, char * argv[]){
     
     
   }
-  
+  while (waitpid(-1, NULL, 0) > 0);//pour eviter que des processus restent pour rien
   detacher_smp(smp);
   exit(0);
   
