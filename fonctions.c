@@ -132,10 +132,10 @@ int creer_nb_proc(int nb, int a, int b, int type, smp_t * smp){//créé nb proce
         proc.argument1 = a;
         proc.argument2 = b;
         if (type == RUN_COMPUTE) {
-            strcpy(proc.binary_name,  "./compute");
+            strcpy(proc.binary_name,  "compute");
         } 
         else if (type == RUN_SERVICE) {
-            strcpy(proc.binary_name, "./service");
+            strcpy(proc.binary_name, "service");
         }
         else {
             fprintf(stderr, "Le processus entré est invalide, annulation de l'insertion\n"), ret = -1;
@@ -150,7 +150,7 @@ int creer_nb_proc(int nb, int a, int b, int type, smp_t * smp){//créé nb proce
             r = insere_proc(smp, proc);
             if ( r == -1 ) fprintf(stderr, "Il y a trop de processus pour en insérer de nouveaux, attendez que de l'espace soit libéré\n"), ret = -1;
             else {
-                r2 = ajouter_proc(smp, r);
+                r2 = ajouter_proc_pret(smp, r);
                 if ( r2 != 1 ) fprintf(stderr, "Il y a trop de processus pour en insérer de nouveaux, attendez que de l'espace soit libéré\n"), ret = -1;
             }
         }

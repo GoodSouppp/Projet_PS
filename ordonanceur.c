@@ -50,7 +50,7 @@ int main(){
         detacher_smp(smp);
         perror("sigaction");
         exit(EXIT_FAILURE);
-    };
+    }
 
     
     while (!stop){//Boucle principale
@@ -67,25 +67,29 @@ int main(){
             //execution contenu msg
             if ( msg.cmd == FREEZE ){
                 freeze = 1;
+                smp->etat = STATE_IDLE;
             }
             else if ( msg.cmd == RESUME ){
                 freeze = 0;
+                smp->etat = STATE_RUNNING;
             }
             else if ( msg.cmd == STOP ){
                 id = msg.id_cible;
-                for ( j = 0 ; j < MAX_TASKS ; j ++ ){
-                    if ( smp->tasks[j].task_id == id ){
-                        smp->tasks[j].state = STATE_SUSPENDED;
-                    }
+                
+                if ( smp->tasks[id].task_id == id && id >=0 ){
+                    smp->tasks[id].state = STATE_SUSPENDED;
+                    int k;
+                    if ( (k = kill(smp->tasks[id].real_pid, SIGSTOP)) == -1) perror("Kill processus, on le garde, veuillez réessayer"), smp->tasks[id].state = STATE_RUNNING;
                 }
+                
             }
             else if ( msg.cmd == CONT ){
                 id = msg.id_cible;
-                for ( j = 0 ; j < MAX_TASKS ; j ++ ){
-                    if ( smp->tasks[j].task_id == id ){
-                        smp->tasks[j].state = STATE_READY;
-                    }
+                if ( smp->tasks[j].task_id == id ){
+                    smp->tasks[j].state = STATE_READY;
+                    ajouter_proc_pret(smp, id);
                 }
+                
             }
             else if ( msg.cmd == RUN_COMPUTE ){
                 a = msg.argument1;
@@ -106,8 +110,8 @@ int main(){
             P(ID_SEM);
             for ( j = 0 ; j < MAX_TASKS && !stop ; j ++ ){//On decremente le temps restant en IDLE des processus qui le sont
                 if ( smp->tasks[j].state == STATE_IDLE){
-                    smp->tasks[j].temps_dodo_rest -= 100;
-                    if ( smp->tasks[j].temps_dodo_rest >= 0){
+                    smp->tasks[j].temps_dodo_rest -= TICK_DURATION_MS;
+                    if ( smp->tasks[j].temps_dodo_rest <= 0){
                         smp->tasks[j].state = STATE_READY;
                         res = ajouter_proc_pret(smp, smp->tasks[j].task_id);
                         if ( res == -1 ) fprintf(stdout, "Plus de place pour ajouter un processus\n");
@@ -117,23 +121,37 @@ int main(){
                 }
             }
             for ( j = 0 ; j < MAX_CPUS && !stop ; j ++ ){//Si un CPU est libre on lui redonne du travail
-                if ( smp->cpus[j].is_busy == STATE_READY){
-                    id = retire_tete(smp);
+                
+                if ( smp->cpus[j].is_busy == 0){
+                    id = smp->tete;
+                    
                     if (id != -1){
-                        smp->cpus[j].is_busy = 1;
-                        smp->cpus[j].task_id = id;
+                        
+                        if ( smp->tasks[id].cpu_origin == -1 || smp->tasks[id].cpu_origin == j ){
+                            id = retirer_tete(smp);
+                            smp->cpus[j].is_busy = 1;
+                            smp->cpus[j].task_id = id;
+                        }
+                        
+
                     }
                     
 
                 }
+                else {
+                    id = smp->cpus[j].task_id;
+                    smp->tasks[id].ticks_consumed ++;
+                }
             }
-            V(ID_SEM);//On rend le SMP
             smp->compteur_ticks+=1;
+            V(ID_SEM);//On rend le SMP
+            
         }
         if ( !stop ) usleep(TICK_DURATION_MS * 1000);//Attente 
 
         
     }
+    detacher_smp(smp);
 
 
 }

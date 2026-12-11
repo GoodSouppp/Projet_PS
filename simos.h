@@ -58,6 +58,7 @@ typedef struct {
   char binary_name[64];
   task_state_t state;
   int cpu_assigned;
+  int cpu_origin;
   int ticks_consumed;
   int temps_dodo_rest;
   int argument1;
