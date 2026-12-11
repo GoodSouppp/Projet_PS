@@ -147,6 +147,7 @@ int creer_nb_proc(int nb, int a, int b, int type, smp_t * smp){//créé nb proce
             proc.state = STATE_READY;
             proc.real_pid = -1;
             proc.cpu_assigned = -1;
+            proc.cpu_origin = -1;
             r = insere_proc(smp, proc);
             if ( r == -1 ) fprintf(stderr, "Il y a trop de processus pour en insérer de nouveaux, attendez que de l'espace soit libéré\n"), ret = -1;
             else {

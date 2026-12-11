@@ -55,6 +55,8 @@ int main(){
 
     
     while (!stop){//Boucle principale
+        if (P(ID_SEM) == -1) detacher_smp(smp), exit(EXIT_FAILURE);
+
         r = msgrcv(IDMSG, &msg, sizeof(msg_t) - sizeof(long), 0, IPC_NOWAIT);
         if (r == -1){
             if ( errno == EINTR ){
@@ -63,75 +65,79 @@ int main(){
             }
             else if ( errno != ENOMSG ) {detacher_smp(smp); perror("Erreur réception msg"); return -1;}
         }
-        else if ( r >= 0 && !stop ){
-            P(ID_SEM);//on prend le controle du SMP
-            //execution contenu msg
-            if ( msg.cmd == FREEZE ){
-                freeze = 1;
-                smp->etat = 0;
-            }
-            else if ( msg.cmd == RESUME ){
-                freeze = 0;
-                smp->etat = 1;
-            }
-            else if ( msg.cmd == STOP ){
-                id = msg.id_cible;
-                
-                if ( id >=0 && id < MAX_TASKS && smp->tasks[id].task_id == id &&  smp->tasks[id].state != STATE_TERMINATED && smp->tasks[id].state != STATE_SUSPENDED){
-                    pid = smp->tasks[id].real_pid;
-                    
-                    if ( pid <= 0 ){
-                        fprintf(stderr, "Tâche %d pas encore lancée, impossible de la suspendre\n", id);
-                    }
-                    else if ( kill(pid, SIGSTOP) == -1 ){
-                        perror("Kill processus, on le garde, veuillez réessayer");
-                    }
-                    else {
-                        smp->tasks[id].state = STATE_SUSPENDED;
-                    }
+        if ( msg.cmd == FREEZE ){
+            freeze = 1;
+            smp->etat = 0;
+            for ( int k = 0 ; k < MAX_TASKS ; k++ ){
+                if ( smp->tasks[k].task_id != -1 && smp->tasks[k].state == STATE_RUNNING && smp->tasks[k].real_pid > 0 ){
+                    kill(smp->tasks[k].real_pid, SIGSTOP);
                 }
-                
             }
-            else if ( msg.cmd == CONT ){
-                id = msg.id_cible;
-                if ( id >= 0 && id < MAX_TASKS && smp->tasks[id].task_id == id && smp->tasks[id].state == STATE_SUSPENDED ){
-                    int deja = 0, k;
-                    for ( k = 0 ; k < smp->nb_prets ; k ++ ) {
-                        if ( smp->id_prets[(smp->tete + k) % MAX_TASKS] == id ) deja = 1;
-                    }
-                    smp->tasks[id].state = STATE_READY;
-                    if ( !deja && ajouter_proc_pret(smp, id) == -1 ){
-                        fprintf(stderr, "File pleine, impossible de relancer %d\n", id);
-                    }
-                }
-}
-            else if ( msg.cmd == RUN_COMPUTE ){
-                a = msg.argument1;
-                b = msg.argument2;
-                nb = msg.nb;
-                creer_nb_proc( nb, a, b, RUN_COMPUTE, smp);
-                //creer nb processus COMPUTE avec a et b
-            }
-            else if ( msg.cmd == RUN_SERVICE ){
-                a = msg.argument1;
-                b = msg.argument2;
-                nb = msg.nb;
-                creer_nb_proc(nb, a, b, RUN_SERVICE,  smp);
-            }//creer nb processus COMPUTE avec a et b
-            V(ID_SEM);//on lache le SMP
         }
+        else if ( msg.cmd == RESUME ){
+            freeze = 0;
+            smp->etat = 1;
+            for ( int k = 0 ; k < MAX_TASKS ; k++ ){
+                if ( smp->tasks[k].task_id != -1 && smp->tasks[k].state == STATE_RUNNING && smp->tasks[k].real_pid > 0 ){
+                    kill(smp->tasks[k].real_pid, SIGCONT);
+                }
+            }
+        }
+        else if ( msg.cmd == STOP ){
+            id = msg.id_cible;
+           
+            if ( id >=0 && id < MAX_TASKS && smp->tasks[id].task_id == id &&  smp->tasks[id].state != STATE_TERMINATED && smp->tasks[id].state != STATE_SUSPENDED){
+                pid = smp->tasks[id].real_pid;
+                 
+                if ( pid <= 0 ){
+                    fprintf(stderr, "Tâche %d pas encore lancée, impossible de la suspendre\n", id);
+                }
+                else if ( kill(pid, SIGSTOP) == -1 ){
+                    perror("Kill processus, on le garde, veuillez réessayer");
+                }
+                else {
+                    smp->tasks[id].state = STATE_SUSPENDED;
+                }
+            }
+                
+        }
+        else if ( msg.cmd == CONT ){
+            id = msg.id_cible;
+            if ( id >= 0 && id < MAX_TASKS && smp->tasks[id].task_id == id && smp->tasks[id].state == STATE_SUSPENDED ){
+                int deja = 0, k;
+                for ( k = 0 ; k < smp->nb_prets ; k ++ ) {
+                    if ( smp->id_prets[(smp->tete + k) % MAX_TASKS] == id ) deja = 1;
+                }
+                smp->tasks[id].state = STATE_READY;
+                if ( !deja && ajouter_proc_pret(smp, id) == -1 ){
+                    fprintf(stderr, "File pleine, impossible de relancer %d\n", id);
+                }
+            }
+        }
+        else if ( msg.cmd == RUN_COMPUTE ){
+            a = msg.argument1;
+            b = msg.argument2;
+            nb = msg.nb;
+            creer_nb_proc( nb, a, b, RUN_COMPUTE, smp);
+            //creer nb processus COMPUTE avec a et b
+        }
+        else if ( msg.cmd == RUN_SERVICE ){
+            a = msg.argument1;
+            b = msg.argument2;
+            nb = msg.nb;
+            creer_nb_proc(nb, a, b, RUN_SERVICE,  smp);
+        }//creer nb processus COMPUTE avec a et b
+        
+        
         if ( freeze == 0 ){ //Si l'utilisateur ne nous a pas dit de freeze
-            P(ID_SEM);
             for ( j = 0 ; j < MAX_TASKS && !stop ; j ++ ){//On decremente le temps restant en IDLE des processus qui le sont
-                if ( smp->tasks[j].task_id != -1 && smp->tasks[j].state == STATE_IDLE){
-                    smp->tasks[j].temps_dodo_rest -= TICK_DURATION_MS;
+                if ( smp->tasks[j].task_id != -1 && smp->tasks[j].state == 0){
+                    smp->tasks[j].temps_dodo_rest -= 1;
                     if ( smp->tasks[j].temps_dodo_rest <= 0){
                         smp->tasks[j].state = STATE_READY;
                         res = ajouter_proc_pret(smp, smp->tasks[j].task_id);
                         if ( res == -1 ) fprintf(stdout, "Plus de place pour ajouter un processus\n");
                     }
-                
-
                 }
             }
             for ( j = 0 ; j < MAX_CPUS && !stop ; j ++ ){//Si un CPU est libre on lui redonne du travail
@@ -150,7 +156,22 @@ int main(){
                             smp->cpus[j].is_busy = 1;
                             smp->cpus[j].task_id = id;
                             
+                            
                         }
+                        else if ( smp->tasks[id].cpu_origin != j){
+                            if ( smp->cpus[smp->tasks[id].cpu_origin].is_busy == 0 ){
+                                id = retire_tete(smp);
+                                smp->cpus[smp->tasks[id].cpu_origin].is_busy = 1;
+                                smp->cpus[smp->tasks[id].cpu_origin].task_id = id;
+                            }
+                            
+                        }
+                        else {
+                                id = retire_tete(smp);
+                                ajouter_proc_pret(smp, id);
+                                j--;
+                        }
+                        
                         
 
                     }
@@ -161,9 +182,10 @@ int main(){
                 }
             }
             smp->compteur_ticks+=1;
-            V(ID_SEM);//On rend le SMP
+           
             
         }
+        if ( V(ID_SEM) == - 1 ) detacher_smp(smp), exit(EXIT_FAILURE);//On rend le SMP
         if ( !stop ) usleep(TICK_DURATION_MS * 1000);//Attente 
 
         
