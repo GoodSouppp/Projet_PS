@@ -12,18 +12,85 @@ char *str_etat(task_state_t etat) {//pour affiche l'etat d'une tache
   }
 }
 
+void afficher_cpu(smp_t*smp, int i){
+  if (smp->cpus[i].is_busy == 1) {
+    printf("CPU %d\n     [PID %d] : OCCUPE par la Tâche %d (PID fils %d)\n",i, smp->cpus[i].cpu_pid, smp->cpus[i].task_id, smp->cpus[i].real_pid);
+  } else {
+    printf("CPU %d\n     [PID %d] : LIBRE\n", i, smp->cpus[i].cpu_pid);
+  }
+}
+
+void afficher_task(smp_t*smp, int i){
+  if (smp->tasks[i].task_id != -1) {
+    printf("ID %d (%s) PID: %d, Etat: %s, CPU: %d, Tics: %d, Dodo: %d\n",smp->tasks[i].task_id,smp->tasks[i].binary_name,smp->tasks[i].real_pid,str_etat(smp->tasks[i].state),smp->tasks[i].cpu_assigned,smp->tasks[i].ticks_consumed,smp->tasks[i].temps_dodo_rest);
+    printf("Args: [%d, %d]\n",smp->tasks[i].argument1,smp->tasks[i].argument2);
+  }
+}
+
+void down(smp_t **smp, int *demarre, int shmid, int semaphore, int file_mess, pid_t pid_noyau, pid_t cpus[]) {
+  int i;
+  //on arrete ici tout ce qui est vivant avant de coper le programme
+  //on commence par le noyau pour evitr les nouvelles taches
+  if (kill(pid_noyau, SIGTERM) == -1 && errno != ESRCH) {
+    perror("kill noyau shutdown (Shell.c)");
+  }
+  if (waitpid(pid_noyau, NULL, 0) == -1) {
+    perror("waitpid noyau shutdown (Shell.c)");
+  }
+
+  //on arrete les cpu et on attend leurs fermetures
+  for (i = 0; i < MAX_CPUS; i++) {
+    if (kill(cpus[i], SIGTERM) == -1 && errno != ESRCH) {
+      perror("kill cpu shutdown (Shell.c)");
+    }
+    if (waitpid(cpus[i], NULL, 0) == -1) {
+      perror("waitpid cpu shutdown (Shell.c)");
+    }
+  }
+
+  //on kill les taches vivantes
+  P(semaphore);
+  for (i = 0; i < MAX_TASKS; i++) {
+    if ((*smp)->tasks[i].task_id != -1 && (*smp)->tasks[i].state != STATE_TERMINATED && (*smp)->tasks[i].real_pid > 0) {
+      if (kill((*smp)->tasks[i].real_pid, SIGKILL) == -1 && errno != ESRCH) {
+        perror("kill tasks shutdown (Shell.c)");
+      }
+    }
+  }
+  V(semaphore);
+
+  //et on detruit les ipc
+  if (detacher_smp(*smp) == -1) {
+    fprintf(stderr, "Erreur detacher_smp shutdown (Shell.c)\n");
+  }
+  *smp = NULL;
+
+  if (detruire_smp(shmid) == -1) {
+    fprintf(stderr, "Erreur detruire_smp shutdown (Shell.c)\n");
+  }
+  if (detruire_sem(semaphore) == -1) {
+    fprintf(stderr, "Erreur detruire_sem shutdown (Shell.c)\n");
+  }
+  if (msgctl(file_mess, IPC_RMID, NULL) == -1) {
+    perror("msgctl shutdown (Shell.c)");
+  }
+
+  *demarre = 0;
+  printf("SimOS se coupe...\n");
+}
+
 int main() {
   smp_t *smp = NULL;
   char line[1024];
   int quitter = 0;
   int len;
   int demarre = 0;
-  int shmid, semaphore, file_mess;
+  int shmid = -1, semaphore=-1, file_mess=-1;
   key_t cle_smp, cle_sem, cle_fm;
-  pid_t pid_noyau, pid;
+  pid_t pid_noyau = -1, pid;
   pid_t cpus[MAX_CPUS];
   char id_en_str[16];
-  int i;
+  int i, k, j;
   msg_t msg;
   int id_cible;
   int nb, a, b;
@@ -52,20 +119,58 @@ int main() {
       cle_smp = gen_cle(CLE_SMP);
       cle_sem = gen_cle(CLE_SEM);
       cle_fm = gen_cle(CLE_FM);
-      //on creer les 3 IPC avec les cles
+      if (cle_smp == -1 || cle_sem == -1 || cle_fm == -1) {
+	continue;
+      }
+      //on creer les 3 IPC avec les cles et on verifie bien a chaque fois sinon on vide ceux déjà créés
       shmid = creer_smp(cle_smp);
+      if (shmid == -1){
+	continue;
+      }
       smp = attacher_smp(shmid);
+      if (smp == (void*)-1){
+	smp = NULL;
+	detruire_smp(shmid);
+	continue;
+      }
       semaphore = creer_sem(cle_sem);
-      file_mess = msgget(cle_fm, IPC_CREAT | 0666);
+      if (semaphore == -1) {
+	detacher_smp(smp);
+	smp = NULL;
+	detruire_smp(shmid);
+	continue;
+      }
+      file_mess = msgget(cle_fm, IPC_CREAT | IPC_EXCL | 0660);
+      if (file_mess == -1) {
+	perror("msgget boot (Shell.c)");
+	detruire_sem(semaphore);
+	detacher_smp(smp);
+	smp = NULL;
+	detruire_smp(shmid);
+	continue;
+      }
+      
       //on initialise la memoire partagee avec la protection P (fermeture) et V (ouverture)
-      P(semaphore);
+      if (P(semaphore) == -1){
+	msgctl(file_mess, IPC_RMID, NULL);
+	detruire_sem(semaphore);
+	detacher_smp(smp);
+	smp = NULL;
+	detruire_smp(shmid);
+	continue;
+      }
       *smp = init_smp();
       V(semaphore);
       //on lance mtn le processus d'ordonnance
       pid = fork();
       if (pid < 0){//erreur
 	perror("fork ordonance (shell)");
-	exit(1);
+	msgctl(file_mess, IPC_RMID, NULL);
+	detruire_sem(semaphore);
+	detacher_smp(smp);
+	smp = NULL;
+	detruire_smp(shmid);
+	continue;
       }else if (pid == 0){//dans le fils
 	//on lance l'ordonanceur
 	execl("./ordonanceur", "ordonanceur", NULL);
@@ -80,6 +185,24 @@ int main() {
 	pid = fork();
 	if (pid < 0){//erreur
 	  perror("fork cpu (shell)");
+	  //en plus des ipc on doit tuer le noyau déjà créé et les cpu d'avant
+	  if (kill(pid_noyau, SIGTERM) == -1 && errno != ESRCH) {
+	    perror("kill noyau fork cpu (Shell.c)");
+	  }
+	  waitpid(pid_noyau, NULL, 0);
+
+	  for (j = 0; j < i; j++) {
+	    if (kill(cpus[j], SIGTERM) == -1 && errno != ESRCH) {
+	      perror("kill cpu dork cpu (Shell.c)");
+	    }
+	    waitpid(cpus[j], NULL, 0);
+	  }
+
+	  msgctl(file_mess, IPC_RMID, NULL);
+	  detruire_sem(semaphore);
+	  detacher_smp(smp);
+	  smp = NULL;
+	  detruire_smp(shmid);
 	  exit(1);
 	}else if (pid == 0){//dans le fils
 	  //on lance un cpu
@@ -87,6 +210,9 @@ int main() {
 	  perror("execl cpu (Shell.c)");
 	  exit(1);
 	}else{
+	  P(semaphore);
+	  smp->cpus[i].cpu_pid = pid;
+	  V(semaphore);
 	  cpus[i] = pid;
 	}
       }
@@ -149,7 +275,9 @@ int main() {
       msg.argument1 = a;
       msg.argument2 = b;
       msg.nb = nb;
-      if (msgsnd(file_mess, &msg, sizeof(msg) - sizeof(long), 0) == -1){
+      if (nb <= 0 || a>b){
+	fprintf(stderr, "Erreur, (run compute) vous devez avoir un nombre > 0 et arg1<=arg2\n");
+      }else if (msgsnd(file_mess, &msg, sizeof(msg) - sizeof(long), 0) == -1){
 	perror("msgsnd run_compute (Shell.c)");
       }
       
@@ -162,40 +290,43 @@ int main() {
       msg.argument1 = a;
       msg.argument2 = b;
       msg.nb = nb;
-      if (msgsnd(file_mess, &msg, sizeof(msg) - sizeof(long), 0) == -1){
+      if (nb <= 0 || a>b){
+	fprintf(stderr, "Erreur, (run service) vous devez avoir un nombre > 0 et arg1<=arg2\n");
+      }else if (msgsnd(file_mess, &msg, sizeof(msg) - sizeof(long), 0) == -1){
 	perror("msgsnd run_service (Shell.c)");
       }
     }else if (strcmp(line, "top") == 0){
       P(semaphore);
       //on affiche les infos sur l'etat de la simu
       printf("+---------------------------------------------+\n");
-      printf("+          INFOS SUR LA SIMULATOIN            |\n");
-      printf("+---------------------------------------------+\n");
+      printf("|          INFOS SUR LA SIMULATION            |\n");
+      printf("+---------------------------------------------+\n\n");
       if (smp->etat == 1){
 	strcpy(infos, "RUNNING");
       }else{
 	strcpy(infos, "FREEZING");
       }
-      printf("|                 ETAT : %s              +\n", infos);
-      printf("+---------------------------------------------+\n");
-      printf("|            HORLOGE DE TICS : %d             |\n", smp->compteur_ticks);
-      printf("+---------------------------------------------+\n");
-      printf("|            FILE D'ATTENTE : %d              |\n", smp->nb_prets);
-      printf("+---------------------------------------------+\n\n");
+      printf("ETAT : %s\n", infos);
+      printf("HORLOGE DE TICS : %d\n", smp->compteur_ticks);
+      printf("FILE D'ATTENTE : %d\n", smp->nb_prets);
+      printf("Contenu file d'attente : ");
+      if (smp->nb_prets == 0) {
+	printf("vide");
+      } else {//affichage de la file d'atente dans l'ordre
+	for (k = 0; k < smp->nb_prets; k++) {
+	  j = (smp->tete + k) % MAX_TASKS;
+	  printf("[%d] ", smp->id_prets[j]);
+	}
+      }
+      printf("\n\n");
       
       printf("Infos sur CPUs : \n");
       for (i = 0; i < MAX_CPUS; i++) {
-	if (smp->cpus[i].is_busy == 1) {
-	  printf("CPU %d\n     [PID %d] : OCCUPE par la Tâche %d (PID fils %d)\n",i, smp->cpus[i].cpu_pid, smp->cpus[i].task_id, smp->cpus[i].real_pid);
-	} else {
-	  printf("CPU %d\n     [PID %d] : LIBRE\n", i, smp->cpus[i].cpu_pid);
-	}
+	afficher_cpu(smp, i);
       }
       printf("\nInfos sur Processus :\n");
       for (i = 0; i < MAX_TASKS; i++) {
-        if (smp->tasks[i].task_id != -1) {
-	  printf("ID %d (%s) PID: %d, Etat: %s, CPU: %d, Tics: %d, Dodo: %d\n",smp->tasks[i].task_id,smp->tasks[i].binary_name,smp->tasks[i].real_pid,str_etat(smp->tasks[i].state),smp->tasks[i].cpu_assigned,smp->tasks[i].ticks_consumed,smp->tasks[i].temps_dodo_rest);
-        }
+        afficher_task(smp, i);
       }
       V(semaphore);
     }else if (sscanf(line, "cpu %d", &id_cible) == 1) {
@@ -203,21 +334,13 @@ int main() {
         fprintf(stderr, "Erreur, (Shell.c) id CPU impossible.\n");
       } else{
 	P(semaphore);
-	if (smp->cpus[id_cible].is_busy == 1){
-	  printf("CPU %d\n     [PID %d] : OCCUPE par la Tâche %d (PID fils %d)\n",id_cible, smp->cpus[id_cible].cpu_pid, smp->cpus[id_cible].task_id, smp->cpus[id_cible].real_pid);
-	} else {
-	  printf("CPU %d\n     [PID %d] : LIBRE\n", id_cible, smp->cpus[id_cible].cpu_pid);
-	}
+	afficher_cpu(smp, id_cible);
 	V(semaphore);
       }
     }else if (strcmp(line, "cpu") == 0) {
       P(semaphore);
       for (i = 0; i < MAX_CPUS; i++) {
-	if (smp->cpus[i].is_busy == 1) {
-	  printf("CPU %d\n     [PID %d] : OCCUPE par la Tâche %d (PID fils %d)\n",i, smp->cpus[i].cpu_pid, smp->cpus[i].task_id, smp->cpus[i].real_pid);
-	} else {
-	  printf("CPU %d\n     [PID %d] : LIBRE\n", i, smp->cpus[i].cpu_pid);
-	}
+	afficher_cpu(smp, i);
       }
       V(semaphore);
     }else if (sscanf(line, "pcb %d", &id_cible) == 1) {
@@ -228,55 +351,28 @@ int main() {
 	if (smp->tasks[id_cible].task_id == -1){
 	  printf("Aucune tâche à l'id %d\n", id_cible);
 	}else {
-	  printf("ID %d (%s) PID: %d, Etat: %s, CPU: %d, Tics: %d, Dodo: %d\n",smp->tasks[id_cible].task_id,smp->tasks[id_cible].binary_name,smp->tasks[id_cible].real_pid,str_etat(smp->tasks[id_cible].state),smp->tasks[id_cible].cpu_assigned,smp->tasks[id_cible].ticks_consumed,smp->tasks[id_cible].temps_dodo_rest);
+	  afficher_task(smp, id_cible);
 	}
 	V(semaphore);
       }
     }else if (strcmp(line, "pcb") == 0) {
       P(semaphore);
       for (i = 0; i < MAX_TASKS; i++) {
-        if (smp->tasks[i].task_id != -1) {
-	  printf("ID %d (%s) PID: %d, Etat: %s, CPU: %d, Tics: %d, Dodo: %d\n",smp->tasks[i].task_id,smp->tasks[i].binary_name,smp->tasks[i].real_pid,str_etat(smp->tasks[i].state),smp->tasks[i].cpu_assigned,smp->tasks[i].ticks_consumed,smp->tasks[i].temps_dodo_rest);
-        }
+        afficher_task(smp, i);
       }
       V(semaphore);
     }else if (strcmp(line, "shutdown") == 0) {
-      //dans cette partie de ifelse on doit tout couper pour fermer le programme
-      //on commence par les tâches en cours
-      P(semaphore);
-      for (i = 0; i < MAX_TASKS; i++) {
-        if (smp->tasks[i].task_id != -1 && smp->tasks[i].state != STATE_TERMINATED && smp->tasks[i].real_pid > 0) {
-          kill(smp->tasks[i].real_pid, SIGKILL);
-        }
-      }
-      V(semaphore);
-
-      //kill cpu et on attend gentillement qui se terminent
-      for (i = 0; i < MAX_CPUS; i++) {
-        kill(cpus[i], SIGTERM);
-        waitpid(cpus[i], NULL, 0);
-      }
-
-      //kill le noyau et on attend
-      kill(pid_noyau, SIGTERM);
-      waitpid(pid_noyau, NULL, 0);
-
-      //supprime les 3 IPC, file de mess, segment et semaphore
-      detacher_smp(smp);
-      smp = NULL;
-      detruire_smp(shmid);
-      detruire_sem(semaphore);
-      msgctl(file_mess, IPC_RMID, NULL);
-
-      demarre = 0;//pour dire que c'est fini a la boucle
-      printf("SimOS se coupe...\n");
+      down(&smp, &demarre, shmid, semaphore, file_mess, pid_noyau, cpus);
     } else if (strlen(line) > 0) {
       //cas d'une commande innexistante, mal ecrite ou de rien
       fprintf(stderr, "Commande inconnue : %s\n", line);
     }
 
     
-    }// fin while
+  }// fin while
+  if (demarre == 1) {
+    down(&smp, &demarre, shmid, semaphore, file_mess, pid_noyau, cpus);
+  }
 
   exit(0);
 }//fin main
