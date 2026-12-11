@@ -6,7 +6,7 @@ key_t gen_cle(int n){
     return c;
 }
  
-smp_t init_smp(){
+smp_t init_smp(){//Setup de ce qui est possible de setup dans le smp
     smp_t res;
     res.tete = 0;
     res.nb_prets = 0;
@@ -55,12 +55,12 @@ int detruire_smp( int ID ){
 }
  
 int creer_sem(key_t cle){
-    union semun arg4;
-    arg4.val = 1;
-    int ID =  semget(cle, 1, IPC_CREAT | 0660);
+    union semun base;
+    base.val = 1;
+    int ID =  semget(cle, 1, IPC_CREAT | 0660);//0660 pour les droits de modification
     if ( ID == -1 ){perror("creer_sem"); return -1;}
  
-    int r = semctl(ID, 0, SETVAL, arg4);
+    int r = semctl(ID, 0, SETVAL, base);//initialise le semaphore à 1 ( avec base )
     if ( r == -1 ){perror("creer_sem"); detruire_sem(ID); return -1;}
  
     return ID;
@@ -94,7 +94,7 @@ int detruire_sem(int ID){
 }
  
 
-int ajouter_proc(smp_t *smp, int id ){
+int ajouter_proc_pret(smp_t *smp, int id ){//Ajoute un processus dans la liste des processus prets ( circulaire pour le coté pratique )
     
     if ( smp->nb_prets == MAX_TASKS ){
         return -1;
@@ -103,7 +103,7 @@ int ajouter_proc(smp_t *smp, int id ){
     smp->nb_prets += 1;
     return 1;
 }
-int retire_tete(smp_t *smp){
+int retire_tete(smp_t *smp){//enleve la tete de la liste de processus prets et renvoie son ID
     if (smp->nb_prets == 0) return -1;
     int id_retire = smp->id_prets[smp->tete];
     smp->id_prets[smp->tete] = -1;
@@ -112,7 +112,7 @@ int retire_tete(smp_t *smp){
     return id_retire;
 }
 
-int insere_proc(smp_t *smp, pcb_t proc){
+int insere_proc(smp_t *smp, pcb_t proc){//Ajoute un processus dans la liste des processus entrés
     int i;
     int ret = -1;
     for ( i = 0 ; i < MAX_TASKS && ret == -1; i ++ ){
@@ -121,7 +121,7 @@ int insere_proc(smp_t *smp, pcb_t proc){
     return ret;
 }
 
-int creer_nb_proc(int nb, int a, int b, int type, smp_t * smp){
+int creer_nb_proc(int nb, int a, int b, int type, smp_t * smp){//créé nb processus donnés ayant comme parametres a et b
     int i;
     int r;
     int r2;

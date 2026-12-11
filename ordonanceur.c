@@ -12,32 +12,6 @@ void signal_SIGTERM(int sig) {
 }
 
 int main(){
-
-    //setup IPC
-    key_t cle_msg = gen_cle(CLE_FM);
-    key_t cle_SEM = gen_cle(CLE_SEM);
-    key_t cle_SMP = gen_cle(CLE_SMP);
-    if ( cle_msg == -1 || cle_SEM == -1 || cle_SMP == -1 ) exit(EXIT_FAILURE);
-
-    int ID_SMP = recup_smp(cle_SMP);
-    if ( ID_SMP == -1 ) exit(EXIT_FAILURE);
-    smp_t *smp = attacher_smp(ID_SMP);
-    int ID_SEM = recup_sem(cle_SEM);
-    if ( smp == (void*)-1 ) exit(EXIT_FAILURE);
-    else if ( ID_SEM == -1 ) detacher_smp(ID_SMP);
-    int IDMSG = msgget(cle_msg, 0 );
-    if ( IDMSG == -1 ){ perror("Ordonanceur"); return -1;}
-
-    struct sigaction sa; //partie pour gérer SIGTERM
-    sa.sa_handler = signal_SIGTERM;
-    sigemptyset(&sa.sa_mask);
-    sa.sa_flags = 0; 
-    int sig;
-    if ( ( sig = sigaction(SIGTERM, &sa, NULL)) == -1 ){
-        perror("sigaction");
-        return -1;
-    };
-
     msg_t msg;
     ssize_t r;
     int id;
@@ -45,8 +19,42 @@ int main(){
     int res;
     int freeze = 0;
     int a, b, nb;
-    while (!stop){
-        r = msgrcv(cle_msg, &msg, sizeof(msg_t) - sizeof(long), 0, IPC_NOWAIT);
+    int ID_SMP, ID_SEM, IDMSG;
+    int sig;
+    struct sigaction sa;
+    smp_t *smp;
+    //setup des clés IPC
+    key_t cle_msg = gen_cle(CLE_FM);
+    key_t cle_SEM = gen_cle(CLE_SEM);
+    key_t cle_SMP = gen_cle(CLE_SMP);
+
+    
+    if ( cle_msg == -1 || cle_SEM == -1 || cle_SMP == -1 ) exit(EXIT_FAILURE);
+    //setup Segment de Memoire Partage
+    ID_SMP = recup_smp(cle_SMP);
+    if ( ID_SMP == -1 ) exit(EXIT_FAILURE);
+    smp = attacher_smp(ID_SMP);
+    if ( smp == (void*)-1 ) exit(EXIT_FAILURE);
+    //setup Semaphore
+    ID_SEM = recup_sem(cle_SEM);
+    if ( ID_SEM == -1 ) detacher_smp(smp), exit(EXIT_FAILURE);
+    //setup File de Messages
+    IDMSG = msgget(cle_msg, 0 );
+    if ( IDMSG == -1 ){ perror("Ordonanceur"); detacher_smp(smp); exit(EXIT_FAILURE);}
+
+    //setup Réception Signal SIGTERM
+    sa.sa_handler = signal_SIGTERM;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; 
+    if ( ( sig = sigaction(SIGTERM, &sa, NULL)) == -1 ){
+        detacher_smp(smp);
+        perror("sigaction");
+        exit(EXIT_FAILURE);
+    };
+
+    
+    while (!stop){//Boucle principale
+        r = msgrcv(IDMSG, &msg, sizeof(msg_t) - sizeof(long), 0, IPC_NOWAIT);
         if (r == -1){
             if ( errno == EINTR ){
                 //signal arret recu, arret propre
@@ -91,38 +99,38 @@ int main(){
                 b = msg.argument2;
                 nb = msg.nb;
                 creer_nb_proc(nb, a, b, RUN_SERVICE,  smp);
-            }
-            V(ID_SEM);
+            }//creer nb processus COMPUTE avec a et b
+            V(ID_SEM);//on lache le SMP
         }
-        if ( freeze == 0 ){
+        if ( freeze == 0 ){ //Si l'utilisateur ne nous a pas dit de freeze
             P(ID_SEM);
-            for ( j = 0 ; j < MAX_TASKS && !stop ; j ++ ){
+            for ( j = 0 ; j < MAX_TASKS && !stop ; j ++ ){//On decremente le temps restant en IDLE des processus qui le sont
                 if ( smp->tasks[j].state == STATE_IDLE){
                     smp->tasks[j].temps_dodo_rest -= 100;
                     if ( smp->tasks[j].temps_dodo_rest >= 0){
                         smp->tasks[j].state = STATE_READY;
-                        res = ajouter_proc(smp, smp->tasks[j].task_id);
+                        res = ajouter_proc_pret(smp, smp->tasks[j].task_id);
                         if ( res == -1 ) fprintf(stdout, "Plus de place pour ajouter un processus\n");
                     }
                 
 
                 }
             }
-            for ( j = 0 ; j < MAX_CPUS && !stop ; j ++ ){
+            for ( j = 0 ; j < MAX_CPUS && !stop ; j ++ ){//Si un CPU est libre on lui redonne du travail
                 if ( smp->cpus[j].is_busy == STATE_READY){
                     id = retire_tete(smp);
                     if (id != -1){
                         smp->cpus[j].is_busy = 1;
                         smp->cpus[j].task_id = id;
                     }
-                    //faire tourner le processus id sur le cpi[j]
+                    
 
                 }
             }
-            V(ID_SEM);
+            V(ID_SEM);//On rend le SMP
             smp->compteur_ticks+=1;
         }
-        if ( !stop ) usleep(TICK_DURATION_MS * 1000);
+        if ( !stop ) usleep(TICK_DURATION_MS * 1000);//Attente 
 
         
     }
